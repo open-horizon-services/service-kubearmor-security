@@ -67,6 +67,25 @@ Alternatively, you can run both steps together:
 make publish && make agent-run
 ```
 
+### Using a KubeArmor security policy with a co-deployed service
+
+This section walks through applying KubeArmor to another service (for example `service-homeassistant`) running on the same edge node and agent as KubeArmor itself. There are two different kinds of "policy" involved, and keeping them separate makes the steps below much easier to follow:
+
+* **Open Horizon policies** (`horizon/service.policy.json`, `horizon/deployment.policy.json`, `horizon/node.policy.json`) control where KubeArmor is deployed and which node it forms an agreement with.
+* **KubeArmor security policies** control what the co-deployed workload is allowed to do at runtime (which processes it may run, which files and network endpoints it may access, and whether violations are only audited or actually blocked). KubeArmor policies are defined using the upstream [security policy specification](https://docs.kubearmor.io/kubearmor/documentation/security_policy_specification); see the upstream [policy examples](https://docs.kubearmor.io/kubearmor/documentation/security_policy_examples) for worked examples.
+
+1. **Allow KubeArmor on the edge node.** The node must advertise the properties that the policies in this repo require: `purpose` set to `security` and `openhorizon.allowPrivileged` set to `true`. That is exactly what `horizon/node.policy.json` contains, and `make agent-run` registers the node with it. The service policy (`horizon/service.policy.json`) and the deployment policy (`horizon/deployment.policy.json`) both constrain agreements to nodes with those properties. Run `make deploy-check` to confirm your node's properties match the policies before registering.
+
+2. **Publish and start KubeArmor.** Run `make publish` to publish the service definition, service policy and deployment policy to your hub organization, then `make agent-run` to register (or update) the node policy and watch for agreement formation; press Control-C to exit the watch once the agreement is active. You can confirm the agreement with `hzn agreement list`.
+
+3. **Co-deploy the workload service on the same agent.** Deploy the other service (for example Home Assistant) by its own normal Open Horizon flow: publish/register its service definition and pattern, and let the same agent form a second agreement for it. No change to the KubeArmor service definition is needed. When run via the Makefile `run` target, the KubeArmor container is privileged, shares the host PID namespace and mounts the Docker socket and Docker directory, which is how it observes all containers on the host, including the co-deployed workload.
+
+4. **Define and apply a KubeArmor security policy for the workload.** Write a policy that matches the workload container and restricts its processes, files and network access, following the upstream specification and examples linked above. Choose the posture per rule deliberately: `audit` only logs violations, `block` logs and prevents them. Apply the policy with the mechanism for your deployment mode (see the KubeArmor documentation for your mode) and, if the workload already cached its previous profile, restart/redeploy the workload service so the new policy takes effect.
+
+5. **See the evidence and the events.** Run `make log`: it shows the Open Horizon agent event log (`hzn eventlog list`) followed by the KubeArmor service log (`hzn service log -f service-kubearmor`). KubeArmor audit and block events for the workload appear in that service log (for a locally run container, `docker logs kubearmor` or `make attach` shows the same stream). The event format is described in the upstream [KubeArmor events](https://docs.kubearmor.io/kubearmor/documentation/kubearmor-events) documentation.
+
+6. **Modify and re-deploy.** To change placement or constraints, edit the files in `horizon/`, re-run the matching publish target (`make publish-service-policy`, `make publish-deployment-policy`, or `make publish` for all three), run `make deploy-check`, and watch the agreement and service log (`make log`) converge on the new policy. To change runtime enforcement, edit the KubeArmor security policy, re-apply it as in step 4, and confirm the new audit/block events show up in the service log.
+
 ### Docker Image Versions
 
 This service uses the `stable` tag by default, which automatically tracks the latest stable release of KubeArmor. The `stable` tag currently points to version v1.7.3.
